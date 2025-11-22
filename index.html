@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SÉQUENCE PROGRESSIVE & JEU DE LETTRES</title>
+    <style>
+        /* --- BASE --- */
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent; 
+            cursor: default;
+        }
+
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #ffffff;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        }
+
+        /* --- FLASH --- */
+        #flash-layer {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: white;
+            z-index: 9999;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 2s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        /* --- CANVAS --- */
+        #particles-canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 20;
+        }
+
+        /* --- WORLD (Conteneur pour le tremblement) --- */
+        #world {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+            will-change: transform;
+        }
+
+        /* --- JEU DE LETTRES --- */
+        #text-container {
+            font-size: 10vw;
+            font-weight: 900;
+            letter-spacing: -0.04em;
+            color: #000000;
+            opacity: 0;
+            /* Animation d'introduction à désactiver après la finale */
+            /* transform: scale(0.95);
+            animation: intro 3s cubic-bezier(0.22, 1, 0.36, 1) forwards; */
+            
+            /* Pour positionner les lettres */
+            position: absolute; 
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        
+        .letter {
+            /* Fait de chaque lettre un point de glissement indépendant */
+            display: inline-block;
+            cursor: grab;
+            position: relative; /* Pour le positionnement initial */
+            will-change: transform, color;
+            transition: color 0.5s ease;
+        }
+        
+        .letter.is-dragging {
+            cursor: grabbing;
+            z-index: 1000;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+        
+        .intro-text-active {
+            opacity: 1; 
+            transform: scale(1);
+            animation: intro 3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        @keyframes intro {
+            to { opacity: 1; transform: scale(1); }
+        }
+
+        /* --- TRIGGER ZONE --- */
+        .trigger-zone {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 150px;
+            height: 150px;
+            z-index: 100;
+            cursor: crosshair;
+        }
+
+        /* --- MODALE SOPHISTIQUÉE (Retour aux animations 3D pour l'entrée/sortie) --- */
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            perspective: 1200px;
+            z-index: 5000;
+            pointer-events: none;
+            
+            background-color: rgba(255, 255, 255, 0);
+            backdrop-filter: blur(0px);
+            
+            transition: background-color 4s ease, backdrop-filter 4s ease;
+        }
+
+        .modal-overlay.active {
+            background-color: rgba(245, 245, 245, 0.8);
+            backdrop-filter: blur(12px);
+            pointer-events: auto; 
+        }
+
+        .modal-card {
+            width: 320px;
+            height: 200px;
+            background: #ffffff;
+            border-radius: 16px;
+            border: 1px solid rgba(0,0,0,0.05); 
+            
+            box-shadow: 
+                0 60px 120px -20px rgba(0,0,0,0.3),
+                0 0 0 1px rgba(0,0,0,0.05); 
+
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            
+            opacity: 0;
+            transform: rotateX(25deg) translateY(60px) translateZ(-150px);
+            
+            transition: opacity 0.8s cubic-bezier(0.22, 1, 0.36, 1), 
+                        transform 5s cubic-bezier(0.16, 1, 0.3, 1);
+            
+            transform-style: preserve-3d;
+            will-change: transform, opacity;
+        }
+        
+        .modal-overlay.active .modal-card {
+            opacity: 1;
+            transform: rotateX(0deg) translateY(0) translateZ(0); 
+        }
+
+        .modal-card.exit {
+            transition: opacity 0.6s ease, transform 1s cubic-bezier(0.68, -0.55, 0.265, 1.55) !important;
+            transform: scale(0.8) translateY(200px) rotateX(45deg) !important;
+            opacity: 0 !important;
+        }
+
+        .code-display {
+            font-family: 'Courier New', monospace;
+            font-weight: bold;
+            font-size: 1rem;
+            color: #111;
+            text-align: center;
+            line-height: 1.6;
+            letter-spacing: 1px;
+            pointer-events: none;
+        }
+
+        /* --- DEAD STATE --- */
+        body.dead {
+            transition: filter 1.5s ease, background 1.5s ease;
+            filter: grayscale(100%);
+            background: #e0e0e0 !important;
+            pointer-events: none !important;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div id="flash-layer"></div>
+    <canvas id="particles-canvas"></canvas>
+    
+    <!-- Seule cette zone déclenche le chaos -->
+    <div class="trigger-zone" id="trigger" title="Cliquer pour jouer"></div>
+
+    <div id="world">
+        <!-- Conteneur pour le mot BIENVENUE -->
+        <div id="text-container"></div>
+    </div>
+
+    <div class="modal-overlay" id="overlay">
+        <div class="modal-card" id="card">
+            <div class="code-display">
+                Alt-Y-T-O-P-E-N<br>Ctrl-AltGr-1-Z
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- CONFIGURATION ---
+        const TOTAL_CLICKS = 50;
+        const TEXT_FADE_START = 45; 
+        const MODAL_START_DELAY = 800;
+        const WELCOME_WORD = "BIENVENUE";
+
+        // Séquence secrète 
+        const SEQUENCE = ['Alt', 'y', 't', 'o', 'p', 'e', 'n', 'Control', 'AltGraph', '1', 'z'];
+        let keyBuffer = [];
+
+        // --- DOM ---
+        const body = document.body;
+        const trigger = document.getElementById('trigger');
+        const textContainer = document.getElementById('text-container');
+        const world = document.getElementById('world');
+        const flash = document.getElementById('flash-layer');
+        const overlay = document.getElementById('overlay');
+        const card = document.getElementById('card');
+        let letters = []; // Tableau pour stocker les éléments span des lettres
+
+        // --- ÉTAT ---
+        let count = 0;
+        let isLocked = false;
+        let isDead = false;
+        
+        let currentShake = 0;
+        let isShaking = false;
+
+        // État pour le Draggable
+        let currentDraggable = null;
+        let offsetX, offsetY;
+
+        // --- CANVAS ---
+        const canvas = document.getElementById('particles-canvas');
+        const ctx = canvas.getContext('2d');
+        let particles = [];
+        let clickPosition = { x: 0, y: 0 };
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            // Centre le conteneur de texte après redimensionnement
+            if (letters.length > 0) {
+                positionLetters();
+            }
+        }
+        window.addEventListener('resize', resize);
+        resize();
+        
+        // --- INITIALISATION DES LETTRES ---
+        function initializeText() {
+            textContainer.innerHTML = '';
+            // Crée des span pour chaque lettre
+            WELCOME_WORD.split('').forEach((char, index) => {
+                const span = document.createElement('span');
+                span.textContent = char;
+                span.classList.add('letter');
+                span.dataset.index = index;
+                span.style.color = 'rgb(0, 0, 0)'; // Couleur initiale
+                
+                // Positionnement initial des lettres pour le Drag & Drop
+                span.style.top = '0';
+                span.style.left = '0';
+                span.style.transform = 'translate(0, 0)';
+                
+                textContainer.appendChild(span);
+                letters.push(span);
+            });
+            textContainer.classList.add('intro-text-active');
+            
+            // Attache les événements de Drag & Drop
+            letters.forEach(letter => {
+                letter.addEventListener('pointerdown', startDrag);
+            });
+        }
+        
+        function positionLetters() {
+             // Centre le conteneur dans le monde
+             const rect = textContainer.getBoundingClientRect();
+             textContainer.style.left = `${(window.innerWidth - rect.width) / 2}px`;
+             textContainer.style.top = `${(window.innerHeight - rect.height) / 2}px`;
+        }
+
+        // Initialisation du texte de bienvenue au chargement
+        window.onload = initializeText;
+
+        // --- LOGIQUE DRAG & DROP (Glisser-Déposer) ---
+        
+        function getClientCoords(e) {
+            // Unifie la gestion de la souris et du tactile
+            const clientX = e.clientX || (e.touches && e.touches[0] ? e.touches[0].clientX : 0);
+            const clientY = e.clientY || (e.touches && e.touches[0] ? e.touches[0].clientY : 0);
+            return { clientX, clientY };
+        }
+
+        function startDrag(e) {
+            if (isDead || e.target.classList.contains('modal-card')) return;
+            
+            currentDraggable = e.target;
+            currentDraggable.classList.add('is-dragging');
+            
+            // Empêche le défilement de l'écran sur mobile
+            e.preventDefault(); 
+            
+            const { clientX, clientY } = getClientCoords(e);
+            const style = window.getComputedStyle(currentDraggable);
+            const matrix = new DOMMatrix(style.transform);
+            
+            // Calcule le décalage initial (offset)
+            offsetX = clientX - matrix.e;
+            offsetY = clientY - matrix.f;
+            
+            currentDraggable.setPointerCapture(e.pointerId);
+            
+            document.addEventListener('pointermove', onMove);
+            document.addEventListener('pointerup', onEnd);
+        }
+
+        function onMove(e) {
+            if (!currentDraggable) return;
+
+            const { clientX, clientY } = getClientCoords(e);
+            
+            // Calcule la nouvelle position relative à l'offset
+            const newX = clientX - offsetX;
+            const newY = clientY - offsetY;
+
+            // Applique la transformation pour déplacer la lettre
+            currentDraggable.style.transform = `translate(${newX}px, ${newY}px)`;
+        }
+
+        function onEnd(e) {
+            if (!currentDraggable) return;
+
+            currentDraggable.classList.remove('is-dragging');
+            currentDraggable.releasePointerCapture(e.pointerId);
+            currentDraggable = null;
+            
+            document.removeEventListener('pointermove', onMove);
+            document.removeEventListener('pointerup', onEnd);
+        }
+
+        // --- PARTICULES (Code inchangé) ---
+        class Particle {
+            constructor(x, y, intensity) {
+                this.x = x;
+                this.y = y;
+                this.type = (Math.random() < intensity * 0.5) ? 'DUST' : 'CRYSTAL';
+
+                const power = ((Math.random() * 4.0) + 3.0) + (intensity * 4.5);
+                const angle = Math.random() * Math.PI * 2;
+                this.vx = Math.cos(angle) * power; 
+                this.vy = Math.sin(angle) * power;
+                
+                let baseSize = (this.type === 'DUST') ? 2 : (Math.random() * 3 + 2); 
+                if (intensity > 0.5) {
+                    baseSize = (this.type === 'DUST') ? 2 : (Math.random() * 6 + 3); 
+                }
+                this.initialSize = baseSize;
+                this.size = this.initialSize;
+                
+                this.life = 1.0;
+                this.decay = Math.random() * 0.015 + 0.005;
+                this.rot = Math.random() * Math.PI * 2;
+                this.rotSpeed = (Math.random() - 0.5) * 0.1;
+                this.gravity = 0.2;
+
+                if (this.type === 'DUST') {
+                    this.gravity = 0.05;
+                    this.decay = Math.random() * 0.05 + 0.02; 
+                    this.vx *= 0.5; this.vy *= 0.5;
+                } else if (this.type === 'CRYSTAL') {
+                    this.vertices = [];
+                    const points = Math.floor(Math.random() * 3) + 3;
+                    for(let i=0; i<points; i++) {
+                        const theta = (i / points) * Math.PI * 2;
+                        const r = this.size * (0.6 + Math.random() * 0.4);
+                        this.vertices.push({
+                            x: Math.cos(theta) * r,
+                            y: Math.sin(theta) * r
+                        });
+                    }
+                }
+
+                if (intensity > 0.95) {
+                    this.color = Math.random() > 0.5 ? `rgba(255, 0, 0,` : `rgba(150, 0, 0,`;
+                } else {
+                    const g = Math.floor(Math.random() * 80);
+                    this.color = `rgba(${g}, ${g}, ${g},`;
+                }
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += this.gravity;
+                this.life -= this.decay;
+                this.rot += this.rotSpeed;
+                this.vx *= 0.985;
+                this.vy *= 0.985;
+            }
+
+            draw(ctx) {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                
+                if (this.type === 'CRYSTAL') {
+                    ctx.rotate(this.rot);
+                    ctx.beginPath();
+                    ctx.moveTo(this.vertices[0].x, this.vertices[0].y);
+                    for(let i=1; i<this.vertices.length; i++) {
+                        ctx.lineTo(this.vertices[i].x, this.vertices[i].y);
+                    }
+                    ctx.closePath();
+                    ctx.fillStyle = this.color + this.life + ')';
+                    ctx.fill();
+                    ctx.strokeStyle = `rgba(255,255,255,${this.life * 0.3})`;
+                    ctx.lineWidth = 0.5;
+                    ctx.stroke();
+                } 
+                else if (this.type === 'DUST') {
+                    ctx.fillStyle = this.color + this.life + ')';
+                    ctx.fillRect(0, 0, this.size, this.size);
+                }
+
+                ctx.restore();
+            }
+        }
+
+        function loop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update();
+                particles[i].draw(ctx);
+                if (particles[i].life <= 0) particles.splice(i, 1);
+            }
+            requestAnimationFrame(loop);
+        }
+        loop();
+
+        // --- COULEURS ET EASE ---
+        function easeInOutQuad(x) {
+            return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+        }
+        
+        function easeInSine(x) {
+            return 1 - Math.cos((x * Math.PI) / 2);
+        }
+        
+        function updateColors(count) {
+            const progress = count / TOTAL_CLICKS;
+            
+            // 1. Background: Plonge dans le noir (progression douce)
+            const darknessProgress = easeInSine(progress); 
+            let val = Math.floor(255 * (1 - darknessProgress));
+            
+            if (progress > 0.9) { 
+                const finalP = (progress - 0.9) * 10;
+                const finalR = Math.floor(50 * finalP);
+                const finalGB = Math.floor(10 * finalP);
+                
+                body.style.backgroundColor = `rgb(${finalR},${finalGB},${finalGB})`;
+            } else {
+                body.style.backgroundColor = `rgb(${val},${val},${val})`;
+            }
+
+            // 2. Lettres: Transitionnent vers le blanc après TEXT_FADE_START
+            let textVal = 0;
+            if (count >= TEXT_FADE_START) {
+                const fadeP = (count - TEXT_FADE_START) / (TOTAL_CLICKS - TEXT_FADE_START);
+                textVal = Math.floor(easeInOutQuad(fadeP) * 255); 
+            }
+            const color = `rgb(${textVal},${textVal},${textVal})`;
+            
+            // Applique la couleur à toutes les lettres (elles changent ensemble)
+            letters.forEach(letter => {
+                letter.style.color = color;
+                letter.style.textShadow = `0 0 ${textVal / 5}px ${color.replace('rgb', 'rgba').replace(')', ', 0.5)')}`;
+            });
+        }
+
+        // --- MOTEUR TREMBLEMENT ---
+
+        function updateShake() {
+            if (isDead || isLocked) return;
+
+            const SHAKE_DECAY = 0.90; 
+            
+            // 1. Décroissance
+            currentShake *= SHAKE_DECAY;
+
+            // 2. Logique d'arrêt
+            if (currentShake < 0.05) { 
+                currentShake = 0;
+                world.style.transform = 'none';
+                isShaking = false;
+                return;
+            }
+            
+            // 3. Application de la transformation
+            const shakeAmp = currentShake * 100;
+            const rotAmp = currentShake * 25;
+            const x = (Math.random() - 0.5) * shakeAmp;
+            const y = (Math.random() - 0.5) * shakeAmp;
+            const r = (Math.random() - 0.5) * rotAmp;
+            
+            let s = 1;
+            if (currentShake > 1.5) s = 1 + (Math.random() * 0.05);
+
+            world.style.transform = `translate(${x}px, ${y}px) rotate(${r}deg) scale(${s})`;
+            
+            requestAnimationFrame(updateShake);
+        }
+
+        // --- INTERACTION PRINCIPALE ---
+        trigger.addEventListener('pointerdown', (e) => {
+            if (isLocked || isDead) return; 
+
+            clickPosition = getClientCoords(e);
+
+            count++;
+            const progress = count / TOTAL_CLICKS;
+            
+            updateColors(count);
+
+            if (count >= TOTAL_CLICKS) {
+                startFinale();
+            } else {
+                // Tremblement Entièrement Progressif (doux au début, fort à la fin)
+                const impulseFactor = Math.pow(progress, 3) * 1.0; 
+                
+                currentShake += impulseFactor;
+                
+                if (!isShaking) {
+                    isShaking = true;
+                    updateShake();
+                }
+
+                // Génération de particules
+                let baseCount = 1 + Math.floor(Math.pow(progress, 2) * 20); 
+                
+                for(let i=0; i<baseCount; i++) {
+                    particles.push(new Particle(clickPosition.clientX, clickPosition.clientY, progress)); 
+                }
+            }
+        });
+
+        function startFinale() {
+            if (isLocked) return;
+            isLocked = true;
+            
+            // Silence & Reset
+            isShaking = false; 
+            world.style.transform = 'none';
+            trigger.style.display = 'none';
+            
+            // Flash
+            flash.style.opacity = 1;
+            setTimeout(() => { 
+                flash.style.opacity = 0; 
+                // Réactive le conteneur de texte après le flash
+                textContainer.style.opacity = 1;
+                // Positionne correctement les lettres pour le jeu
+                positionLetters(); 
+            }, 1500);
+            
+            // Reset Fond
+            body.style.backgroundColor = '#ffffff';
+            
+            // Modale (avec animation d'entrée 3D)
+            setTimeout(() => {
+                overlay.classList.add('active');
+            }, MODAL_START_DELAY);
+            
+            body.style.pointerEvents = 'auto';
+            window.addEventListener('keydown', checkCode);
+            overlay.addEventListener('click', (e) => {
+                // Si l'utilisateur clique en dehors de la carte
+                if (e.target === overlay) killApp();
+            });
+        }
+        
+        // --- SÉQUENCE DE FIN ---
+        function checkCode(e) {
+            if (isDead) return;
+            if (e.key === "Shift" || e.key === "Control" || e.key === "Alt") return;
+            
+            const keyToUse = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+            
+            keyBuffer.push(keyToUse);
+            if (keyBuffer.length > SEQUENCE.length) keyBuffer.shift();
+            
+            let match = true;
+            for (let i = 0; i < SEQUENCE.length; i++) {
+                if (keyBuffer[i] !== SEQUENCE[i]) {
+                    match = false;
+                    break;
+                }
+            }
+            
+            if (match) {
+                window.location.href = "https://www.youtube.com";
+            }
+        }
+
+        function killApp() {
+            card.classList.add('exit'); // Déclenche l'animation de sortie 3D
+            overlay.classList.remove('active');
+            
+            isDead = true;
+            body.classList.add('dead');
+            
+            card.addEventListener('transitionend', (event) => {
+                if (event.propertyName === 'opacity') {
+                    document.body.innerHTML = '';
+                }
+            }, { once: true });
+        }
+
+    </script>
+</body>
+</html>
+
